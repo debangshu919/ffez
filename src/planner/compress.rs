@@ -77,6 +77,8 @@ pub struct CompressPlan {
     pub video_bps: u64,
     pub audio_bps: Option<u64>,
     pub scale_height: Option<u32>,
+    pub target_bytes: u64,
+    pub target_label: String,
     pub encode: PlannedEncode,
 }
 
@@ -173,7 +175,6 @@ pub fn plan_compress_mode(
         video_bps: budget.video_bps,
         audio_bps: budget.audio_bps,
         scale_height,
-        fps: source.fps,
         mode,
         encoder,
         target_bytes: size.as_u64(),
@@ -186,6 +187,8 @@ pub fn plan_compress_mode(
         video_bps: budget.video_bps,
         audio_bps: budget.audio_bps,
         scale_height,
+        target_bytes: size.as_u64(),
+        target_label: format_si(size.as_u64()),
         encode,
     })
 }
@@ -305,7 +308,6 @@ struct EncodeInput<'a> {
     video_bps: u64,
     audio_bps: Option<u64>,
     scale_height: Option<u32>,
-    fps: f64,
     mode: CompressMode,
     encoder: VideoEncoder,
     target_bytes: u64,
@@ -318,7 +320,6 @@ fn encode_args(job: EncodeInput<'_>) -> PlannedEncode {
         video_bps,
         audio_bps,
         scale_height,
-        fps,
         mode,
         encoder,
         target_bytes,
@@ -339,12 +340,6 @@ fn encode_args(job: EncodeInput<'_>) -> PlannedEncode {
         OsString::from("error"),
         OsString::from("-stats"),
     ];
-    if nvidia {
-        // Decode on the GPU when the input codec allows it. Frames come back
-        // to the CPU for scale and the frame-rate filter, then NVENC encodes.
-        shared.push(OsString::from("-hwaccel"));
-        shared.push(OsString::from("cuda"));
-    }
     shared.extend([
         OsString::from("-i"),
         input.as_os_str().to_os_string(),
@@ -368,19 +363,15 @@ fn encode_args(job: EncodeInput<'_>) -> PlannedEncode {
     if mode != CompressMode::Quality {
         shared.push(OsString::from("-b:v"));
         shared.push(OsString::from(video_bps.to_string()));
+    } else if nvidia {
+        // NVENC VBR keeps a default bitrate unless CQ mode is left uncapped.
+        shared.push(OsString::from("-b:v"));
+        shared.push(OsString::from("0"));
     }
     if nvidia && mode == CompressMode::Balanced {
         // NVENC's own second pass. It stays inside one ffmpeg process.
         shared.push(OsString::from("-multipass"));
         shared.push(OsString::from("fullres"));
-    }
-    // Variable-frame-rate phone video produces equal timestamps. The pass-1
-    // null muxer rejects those, so every encode emits a constant frame rate.
-    shared.push(OsString::from("-fps_mode"));
-    shared.push(OsString::from("cfr"));
-    if let Some(rate) = format_frame_rate(fps) {
-        shared.push(OsString::from("-r"));
-        shared.push(OsString::from(rate));
     }
     if let Some(height) = scale_height {
         shared.push(OsString::from("-vf"));
@@ -389,6 +380,11 @@ fn encode_args(job: EncodeInput<'_>) -> PlannedEncode {
             mode == CompressMode::Quality,
         )));
     }
+    // Keep the source frame timing. `vfr` also repairs equal timestamps, which
+    // the pass-1 null muxer rejects, without duplicating frames the way `cfr` does.
+    // Both passes use the same mode so the two-pass stats stay aligned.
+    shared.push(OsString::from("-fps_mode"));
+    shared.push(OsString::from("vfr"));
 
     let software_two_pass = mode == CompressMode::Balanced && !nvidia;
     match mode {
@@ -462,31 +458,6 @@ fn push_audio_and_faststart(args: &mut Vec<OsString>, output: &Path, audio_bps: 
         args.push(OsString::from("-movflags"));
         args.push(OsString::from("+faststart"));
     }
-}
-
-/// A rate the encoder can use without turning a variable-frame-rate clip into
-/// tens of thousands of frames per second. Unknown or absurd rates are omitted.
-fn format_frame_rate(fps: f64) -> Option<String> {
-    if !(fps.is_finite() && (1.0..=240.0).contains(&fps)) {
-        return None;
-    }
-
-    const KNOWN: [(f64, &str); 3] = [
-        (24_000.0 / 1001.0, "24000/1001"),
-        (30_000.0 / 1001.0, "30000/1001"),
-        (60_000.0 / 1001.0, "60000/1001"),
-    ];
-    for (value, label) in KNOWN {
-        if (fps - value).abs() < 0.01 {
-            return Some(label.to_string());
-        }
-    }
-
-    let rounded = fps.round();
-    if (fps - rounded).abs() < 0.01 {
-        return Some(format!("{}", rounded as u32));
-    }
-    Some(format!("{fps:.3}"))
 }
 
 fn container_uses_faststart(path: &Path) -> bool {
@@ -779,10 +750,7 @@ mod tests {
         let PlannedEncode::Single { args } = &plan.encode else {
             panic!("expected one NVENC pass");
         };
-        assert!(
-            args.windows(2)
-                .any(|pair| pair[0] == "-hwaccel" && pair[1] == "cuda")
-        );
+        assert!(!args.iter().any(|arg| arg == "-hwaccel"));
         assert!(
             args.windows(2)
                 .any(|pair| pair[0] == "-c:v" && pair[1] == "h264_nvenc")
@@ -829,7 +797,18 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair[0] == "-preset" && pair[1] == "p7")
         );
-        assert!(!search.args.iter().any(|arg| arg == "-b:v" || arg == "-crf"));
+        assert!(
+            search
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "-b:v" && pair[1] == "0")
+        );
+        assert!(
+            !search
+                .args
+                .iter()
+                .any(|arg| arg == "-crf" || arg == "-hwaccel")
+        );
         assert!(
             search
                 .args
@@ -838,7 +817,7 @@ mod tests {
     }
 
     #[test]
-    fn test_both_passes_use_a_constant_frame_rate() {
+    fn test_both_passes_keep_variable_frame_timing() {
         let plan = plan_compress(
             Path::new("clip.mp4"),
             None,
@@ -852,30 +831,10 @@ mod tests {
         for args in [pass1, pass2] {
             assert!(
                 args.windows(2)
-                    .any(|pair| pair[0] == "-fps_mode" && pair[1] == "cfr")
+                    .any(|pair| pair[0] == "-fps_mode" && pair[1] == "vfr")
             );
-            assert!(
-                args.windows(2)
-                    .any(|pair| pair[0] == "-r" && pair[1] == "30000/1001")
-            );
+            assert!(!args.iter().any(|arg| arg == "-r" || arg == "cfr"));
         }
-
-        let unknown = plan_compress(
-            Path::new("clip.mp4"),
-            None,
-            false,
-            ByteSize::mb(25),
-            &source(60.0, true, 320, 240, 0.0),
-        )
-        .unwrap();
-        let (pass1, pass2) = two_pass(&unknown);
-        assert!(
-            pass1
-                .windows(2)
-                .any(|pair| pair[0] == "-fps_mode" && pair[1] == "cfr")
-        );
-        assert!(!pass1.iter().any(|arg| arg == "-r"));
-        assert!(!pass2.iter().any(|arg| arg == "-r"));
     }
 
     #[test]

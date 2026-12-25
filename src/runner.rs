@@ -2,6 +2,7 @@ use crate::error::FfezError;
 use crate::planner::{CompressPlan, ExecutionPlan, PlannedEncode, QualitySearch};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use tempfile::{Builder, NamedTempFile};
@@ -142,7 +143,7 @@ pub fn execute_compress(plan: &CompressPlan) -> Result<(), FfezError> {
             let mut args = args.clone();
             args.push(temp_file.path().as_os_str().to_os_string());
             run_ffmpeg(&args)?;
-            temp_file.persist(&plan.final_output).map_err(|e| e.error)?;
+            persist_within_cap(temp_file, plan)?;
             Ok(())
         }
         PlannedEncode::Quality(search) => execute_quality_search(plan, search),
@@ -167,6 +168,18 @@ fn execute_two_pass(
     println!("Encoding video (pass 2 of 2)...");
     run_ffmpeg(&pass2)?;
 
+    persist_within_cap(temp_file, plan)?;
+    Ok(())
+}
+
+fn persist_within_cap(temp_file: NamedTempFile, plan: &CompressPlan) -> Result<(), FfezError> {
+    let actual = fs::metadata(temp_file.path())?.len();
+    if actual > plan.target_bytes {
+        return Err(FfezError::OutputExceedsTarget {
+            actual,
+            limit: plan.target_label.clone(),
+        });
+    }
     temp_file.persist(&plan.final_output).map_err(|e| e.error)?;
     Ok(())
 }
@@ -212,6 +225,10 @@ fn execute_quality_search(plan: &CompressPlan, search: &QualitySearch) -> Result
     let Some(best) = best else {
         return Err(FfezError::QualityExceedsTarget {
             target: search.cap_label.clone(),
+            label: search
+                .rate_flag
+                .trim_start_matches('-')
+                .to_ascii_uppercase(),
             crf: search.crf_max,
         });
     };
@@ -313,18 +330,35 @@ fn with_passlogfile(args: &[OsString], passlog: &Path) -> Vec<OsString> {
 }
 
 fn run_ffmpeg(args: &[OsString]) -> Result<(), FfezError> {
-    let status = Command::new("ffmpeg")
+    let mut child = Command::new("ffmpeg")
         .arg("-y")
         .args(args)
         .stdin(Stdio::null())
-        .status()?;
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
 
+    let mut stderr = Vec::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let mut buf = [0_u8; 4096];
+        loop {
+            let read = pipe.read(&mut buf)?;
+            if read == 0 {
+                break;
+            }
+            stderr.extend_from_slice(&buf[..read]);
+            // Keep the live progress line, and keep a copy for the error report.
+            let _ = std::io::stderr().write_all(&buf[..read]);
+        }
+    }
+
+    let status = child.wait()?;
     if status.success() {
         Ok(())
     } else {
         Err(FfezError::FfmpegFailed {
             code: status.code().unwrap_or(-1),
-            stderr: String::new(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
         })
     }
 }
@@ -526,8 +560,8 @@ mod tests {
         assert_eq!(
             cmd,
             "\
-ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode cfr -r 24 -pass 1 -an -f null -
-ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode cfr -r 24 -pass 2 -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
+ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 1 -an -f null -
+ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 2 -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
         );
     }
 
@@ -577,7 +611,7 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         .unwrap();
         assert_eq!(
             format_compress_dry_run(&fast),
-            "ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 2872000 -fps_mode cfr -r 24 -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
+            "ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 2872000 -fps_mode vfr -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
         );
 
         let quality = plan_compress_mode(
@@ -598,6 +632,8 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         assert!(preview.contains("-crf CRF"));
         assert!(preview.ends_with("clip_compressed.mp4"));
         assert!(!preview.contains("-b:v"));
+        assert!(preview.contains("-fps_mode vfr"));
+        assert!(!preview.contains("cfr"));
     }
 
     #[test]
@@ -615,7 +651,7 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
             OsString::from("-c:v"),
             OsString::from("libx264"),
             OsString::from("-fps_mode"),
-            OsString::from("cfr"),
+            OsString::from("vfr"),
         ];
         assert_eq!(
             insert_rate(&args, "-crf", "23.5"),
@@ -625,7 +661,7 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
                 OsString::from("-crf"),
                 OsString::from("23.5"),
                 OsString::from("-fps_mode"),
-                OsString::from("cfr"),
+                OsString::from("vfr"),
             ]
         );
     }
@@ -662,6 +698,7 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         let err = execute_compress(&plan).unwrap_err();
 
         assert!(matches!(err, FfezError::FfmpegFailed { .. }));
+        assert!(err.ffmpeg_stderr().is_some());
         assert!(!output.exists());
         let remaining_files: Vec<_> = fs::read_dir(dir.path())
             .unwrap()

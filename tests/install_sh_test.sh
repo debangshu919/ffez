@@ -187,7 +187,9 @@ build_path_hiding() {
                 continue
             fi
             name=$(basename "$file")
-            if is_excluded_name "$name" ffmpeg ffprobe; then
+            # Homebrew derives its prefix from the brew executable path, so the
+            # real brew binary must stay on PATH instead of a temp symlink.
+            if is_excluded_name "$name" ffmpeg ffprobe brew; then
                 continue
             fi
             if [ ! -e "${dest_dir}/${name}" ]; then
@@ -195,6 +197,15 @@ build_path_hiding() {
             fi
         done
     done
+
+    brew_bin=$(PATH=$ORIGINAL_PATH command -v brew 2>/dev/null || true)
+    if [ -n "$brew_bin" ]; then
+        cat > "${dest_dir}/brew" <<EOF
+#!/bin/sh
+exec "${brew_bin}" "\$@"
+EOF
+        chmod 755 "${dest_dir}/brew"
+    fi
 
     printf '%s\n' "$dest_dir"
 }

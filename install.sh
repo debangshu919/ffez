@@ -520,12 +520,24 @@ rc_file_mentions_dir() {
 
 rc_files_contain_dir() {
     dir=$1
-    shell_rc_files | unique_lines | while IFS= read -r rc_file; do
+    found=''
+    rc_list=$(shell_rc_files | unique_lines)
+    old_ifs=$IFS
+    IFS='
+'
+    # Intentional newline splitting of the rc file list.
+    # shellcheck disable=SC2086
+    set -- $rc_list
+    IFS=$old_ifs
+
+    for rc_file in "$@"; do
         if rc_file_mentions_dir "$rc_file" "$dir"; then
-            printf '%s\n' 'yes'
+            found='yes'
             break
         fi
-    done | grep -q yes
+    done
+
+    [ "$found" = 'yes' ]
 }
 
 path_export_line() {
@@ -573,11 +585,20 @@ add_user_path_directory() {
         return 0
     fi
 
-    shell_rc_files | unique_lines | while IFS= read -r rc_file; do
+    rc_list=$(shell_rc_files | unique_lines)
+    old_ifs=$IFS
+    IFS='
+'
+    # Intentional newline splitting of the rc file list.
+    # shellcheck disable=SC2086
+    set -- $rc_list
+    IFS=$old_ifs
+
+    for rc_file in "$@"; do
         if append_path_to_rc_file "$rc_file" "$dir"; then
-            printf '%s\n' 'updated'
+            updated=0
         fi
-    done | grep -q updated && updated=0
+    done
 
     PATH="${dir}:${PATH:-}"
     export PATH

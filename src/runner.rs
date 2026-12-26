@@ -18,47 +18,169 @@ pub fn check_ffprobe() -> Result<(), FfezError> {
 }
 
 pub fn format_dry_run(plan: &ExecutionPlan) -> String {
-    format_ffmpeg_invocation(&plan.ffmpeg_args, Some(&plan.final_output))
+    format_dry_run_with(plan, stdout_color())
 }
 
 pub fn format_compress_dry_run(plan: &CompressPlan) -> String {
+    format_compress_dry_run_with(plan, stdout_color())
+}
+
+fn format_dry_run_with(plan: &ExecutionPlan, color: bool) -> String {
+    let paint = Paint { color };
+    format!(
+        "{}\n{}",
+        paint.label("Dry run"),
+        format_ffmpeg_invocation(&plan.ffmpeg_args, Some(&plan.final_output), color)
+    )
+}
+
+fn format_compress_dry_run_with(plan: &CompressPlan, color: bool) -> String {
+    let paint = Paint { color };
+    let mut lines = vec![paint.label("Dry run")];
     match &plan.encode {
         PlannedEncode::TwoPass {
             pass1_args,
             pass2_args,
         } => {
-            let pass1 = format_ffmpeg_invocation(pass1_args, None);
-            let pass2 = format_ffmpeg_invocation(pass2_args, Some(&plan.final_output));
-            format!("{pass1}\n{pass2}")
+            lines.push(paint.label("Pass 1 of 2"));
+            lines.push(format_ffmpeg_invocation(pass1_args, None, color));
+            lines.push(paint.label("Pass 2 of 2"));
+            lines.push(format_ffmpeg_invocation(
+                pass2_args,
+                Some(&plan.final_output),
+                color,
+            ));
         }
-        PlannedEncode::Single { args } => format_ffmpeg_invocation(args, Some(&plan.final_output)),
+        PlannedEncode::Single { args } => {
+            lines.push(format_ffmpeg_invocation(
+                args,
+                Some(&plan.final_output),
+                color,
+            ));
+        }
         PlannedEncode::Quality(search) => {
             let label = search
                 .rate_flag
                 .trim_start_matches('-')
                 .to_ascii_uppercase();
             let with_rate = insert_rate(&search.args, search.rate_flag, &label);
-            format!(
-                "# quality search: {label} {min:.0}..{max:.0}, {summary}, cap {cap}\n{}",
-                format_ffmpeg_invocation(&with_rate, Some(&plan.final_output)),
+            lines.push(paint.note(&format!(
+                "Quality search: {label} {min:.0}..{max:.0}, {summary}, cap {cap}",
                 min = search.crf_min,
                 max = search.crf_max,
                 summary = search.summary,
                 cap = search.cap_label,
-            )
+            )));
+            lines.push(format_ffmpeg_invocation(
+                &with_rate,
+                Some(&plan.final_output),
+                color,
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn format_ffmpeg_invocation(args: &[OsString], output: Option<&Path>, color: bool) -> String {
+    let paint = Paint { color };
+    let mut parts = vec![paint.program("ffmpeg"), paint.flag("-y")];
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "-i" {
+            parts.push(paint.flag("-i"));
+            if let Some(input) = args.get(index + 1) {
+                parts.push(paint.input(&quote_arg(input)));
+                index += 2;
+                continue;
+            }
+        } else if is_flag(arg) {
+            parts.push(paint.flag(&quote_arg(arg)));
+        } else if output.is_none() && arg == "-" {
+            parts.push(paint.muted("-"));
+        } else {
+            parts.push(paint.value(&quote_arg(arg)));
+        }
+        index += 1;
+    }
+    if let Some(output) = output {
+        parts.push(paint.output(&quote_arg(output.as_os_str())));
+    }
+    parts.join(" ")
+}
+
+fn is_flag(arg: &OsStr) -> bool {
+    arg.to_str()
+        .is_some_and(|text| text.starts_with('-') && text != "-")
+}
+
+struct Paint {
+    color: bool,
+}
+
+impl Paint {
+    fn program(&self, text: &str) -> String {
+        self.wrap("1;36", text)
+    }
+
+    fn flag(&self, text: &str) -> String {
+        self.wrap("33", text)
+    }
+
+    fn value(&self, text: &str) -> String {
+        self.wrap("37", text)
+    }
+
+    fn input(&self, text: &str) -> String {
+        self.wrap("32", text)
+    }
+
+    fn output(&self, text: &str) -> String {
+        self.wrap("1;32", text)
+    }
+
+    fn label(&self, text: &str) -> String {
+        self.wrap("1;36", text)
+    }
+
+    fn note(&self, text: &str) -> String {
+        self.wrap("36", text)
+    }
+
+    fn muted(&self, text: &str) -> String {
+        self.wrap("2", text)
+    }
+
+    fn wrap(&self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
         }
     }
 }
 
-fn format_ffmpeg_invocation(args: &[OsString], output: Option<&Path>) -> String {
-    let mut parts = vec!["ffmpeg".to_string(), "-y".to_string()];
-    for arg in args {
-        parts.push(quote_arg(arg));
+fn stdout_color() -> bool {
+    use std::io::IsTerminal;
+
+    if env_set("NO_COLOR") || std::env::var("CLICOLOR").as_deref() == Ok("0") {
+        return false;
     }
-    if let Some(output) = output {
-        parts.push(quote_arg(output.as_os_str()));
+    if env_truthy("CLICOLOR_FORCE") || env_truthy("FORCE_COLOR") {
+        return true;
     }
-    parts.join(" ")
+    std::io::stdout().is_terminal()
+}
+
+fn env_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+fn env_truthy(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| {
+        let value = value.trim();
+        !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+    })
 }
 
 fn quote_arg(arg: &OsStr) -> String {
@@ -402,9 +524,9 @@ mod tests {
     fn test_format_dry_run_quotes_paths_with_spaces() {
         let input = Path::new("my clips/raw video.mp4");
         let plan = plan_mute(input, None, false).unwrap();
-        let cmd = format_dry_run(&plan);
+        let cmd = format_dry_run_with(&plan, false);
 
-        assert!(cmd.starts_with("ffmpeg -y -hide_banner"));
+        assert!(cmd.starts_with("Dry run\nffmpeg -y -hide_banner"));
         assert!(cmd.contains(&format!("\"{}\"", input.display())));
         assert!(cmd.contains(&format!("\"{}\"", plan.final_output.display())));
     }
@@ -468,11 +590,11 @@ mod tests {
     fn test_format_dry_run_without_spaces() {
         let input = Path::new("clip.mp4");
         let plan = plan_mute(input, None, false).unwrap();
-        let cmd = format_dry_run(&plan);
+        let cmd = format_dry_run_with(&plan, false);
 
         assert_eq!(
             cmd,
-            "ffmpeg -y -hide_banner -loglevel error -i clip.mp4 -c:v copy -an -movflags +faststart clip_muted.mp4"
+            "Dry run\nffmpeg -y -hide_banner -loglevel error -i clip.mp4 -c:v copy -an -movflags +faststart clip_muted.mp4"
         );
     }
 
@@ -581,12 +703,15 @@ mod tests {
             &source,
         )
         .unwrap();
-        let cmd = format_compress_dry_run(&plan);
+        let cmd = format_compress_dry_run_with(&plan, false);
 
         assert_eq!(
             cmd,
             "\
+Dry run
+Pass 1 of 2
 ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 1 -an -f null -
+Pass 2 of 2
 ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 2 -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
         );
     }
@@ -636,8 +761,8 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         )
         .unwrap();
         assert_eq!(
-            format_compress_dry_run(&fast),
-            "ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 2872000 -fps_mode vfr -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
+            format_compress_dry_run_with(&fast, false),
+            "Dry run\nffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 2872000 -fps_mode vfr -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
         );
 
         let quality = plan_compress_mode(
@@ -650,16 +775,47 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
             crate::planner::VideoEncoder::Software,
         )
         .unwrap();
-        let preview = format_compress_dry_run(&quality);
-        assert!(
-            preview.starts_with("# quality search: CRF 18..35, libx264 preset slow, cap 25.0 MB\n")
-        );
+        let preview = format_compress_dry_run_with(&quality, false);
+        assert!(preview.starts_with(
+            "Dry run\nQuality search: CRF 18..35, libx264 preset slow, cap 25.0 MB\n"
+        ));
         assert!(preview.contains("-preset slow"));
         assert!(preview.contains("-crf CRF"));
         assert!(preview.ends_with("clip_compressed.mp4"));
         assert!(!preview.contains("-b:v"));
         assert!(preview.contains("-fps_mode vfr"));
         assert!(!preview.contains("cfr"));
+    }
+
+    #[test]
+    fn test_dry_run_colors_flags_and_paths() {
+        let plan = plan_mute(Path::new("clip.mp4"), None, false).unwrap();
+        let plain = format_dry_run_with(&plan, false);
+        let colored = format_dry_run_with(&plan, true);
+
+        assert!(!plain.contains('\u{1b}'));
+        assert!(colored.contains("\x1b[1;36mffmpeg\x1b[0m"));
+        assert!(colored.contains("\x1b[33m-i\x1b[0m"));
+        assert!(colored.contains("\x1b[32mclip.mp4\x1b[0m"));
+        assert!(colored.contains("\x1b[1;32mclip_muted.mp4\x1b[0m"));
+        assert_eq!(strip_ansi(&colored), plain);
+    }
+
+    fn strip_ansi(text: &str) -> String {
+        let mut plain = String::new();
+        let mut chars = text.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\u{1b}' {
+                for next in chars.by_ref() {
+                    if next == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                plain.push(ch);
+            }
+        }
+        plain
     }
 
     #[test]

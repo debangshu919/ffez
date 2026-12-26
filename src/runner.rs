@@ -133,28 +133,68 @@ pub fn execute_compress(plan: &CompressPlan) -> Result<(), FfezError> {
     check_ffmpeg()?;
 
     match &plan.encode {
+        PlannedEncode::Quality(search) => execute_quality_search(plan, search),
+        PlannedEncode::TwoPass { .. } | PlannedEncode::Single { .. } => {
+            execute_bitrate_encode(plan.clone())
+        }
+    }
+}
+
+/// How many lower-bitrate encodes to try after the first one lands over `--size`.
+const MAX_SIZE_RETRIES: usize = 3;
+
+fn execute_bitrate_encode(mut plan: CompressPlan) -> Result<(), FfezError> {
+    for retry in 0..=MAX_SIZE_RETRIES {
+        let temp_file = encode_bitrate_once(&plan)?;
+        let actual = fs::metadata(temp_file.path())?.len();
+        if actual <= plan.target_bytes {
+            temp_file.persist(&plan.final_output).map_err(|e| e.error)?;
+            return Ok(());
+        }
+        if retry == MAX_SIZE_RETRIES {
+            return Err(FfezError::OutputExceedsTarget {
+                actual,
+                limit: plan.target_label.clone(),
+            });
+        }
+        let Some(next) = crate::planner::plan_retry_after_overshoot(&plan, actual) else {
+            return Err(FfezError::OutputExceedsTarget {
+                actual,
+                limit: plan.target_label.clone(),
+            });
+        };
+        println!(
+            "Output was {actual} bytes, over the {} limit. Retrying at a lower bitrate...",
+            plan.target_label
+        );
+        plan = next;
+    }
+    unreachable!("the retry loop returns on the last attempt")
+}
+
+fn encode_bitrate_once(plan: &CompressPlan) -> Result<NamedTempFile, FfezError> {
+    match &plan.encode {
         PlannedEncode::TwoPass {
             pass1_args,
             pass2_args,
-        } => execute_two_pass(plan, pass1_args, pass2_args),
+        } => encode_two_pass(plan, pass1_args, pass2_args),
         PlannedEncode::Single { args } => {
             println!("Encoding video...");
             let temp_file = output_temp(&plan.final_output)?;
             let mut args = args.clone();
             args.push(temp_file.path().as_os_str().to_os_string());
             run_ffmpeg(&args)?;
-            persist_within_cap(temp_file, plan)?;
-            Ok(())
+            Ok(temp_file)
         }
-        PlannedEncode::Quality(search) => execute_quality_search(plan, search),
+        PlannedEncode::Quality(_) => unreachable!("quality search does not use a bitrate retry"),
     }
 }
 
-fn execute_two_pass(
+fn encode_two_pass(
     plan: &CompressPlan,
     pass1_args: &[OsString],
     pass2_args: &[OsString],
-) -> Result<(), FfezError> {
+) -> Result<NamedTempFile, FfezError> {
     let log_dir = tempfile::tempdir()?;
     let passlog = log_dir.path().join("ffezpass");
 
@@ -167,21 +207,7 @@ fn execute_two_pass(
 
     println!("Encoding video (pass 2 of 2)...");
     run_ffmpeg(&pass2)?;
-
-    persist_within_cap(temp_file, plan)?;
-    Ok(())
-}
-
-fn persist_within_cap(temp_file: NamedTempFile, plan: &CompressPlan) -> Result<(), FfezError> {
-    let actual = fs::metadata(temp_file.path())?.len();
-    if actual > plan.target_bytes {
-        return Err(FfezError::OutputExceedsTarget {
-            actual,
-            limit: plan.target_label.clone(),
-        });
-    }
-    temp_file.persist(&plan.final_output).map_err(|e| e.error)?;
-    Ok(())
+    Ok(temp_file)
 }
 
 fn execute_quality_search(plan: &CompressPlan, search: &QualitySearch) -> Result<(), FfezError> {

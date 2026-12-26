@@ -79,6 +79,9 @@ pub struct CompressPlan {
     pub scale_height: Option<u32>,
     pub target_bytes: u64,
     pub target_label: String,
+    pub source: VideoSource,
+    pub mode: CompressMode,
+    pub encoder: VideoEncoder,
     pub encode: PlannedEncode,
 }
 
@@ -98,6 +101,8 @@ const QUALITY_CRF_MAX: f64 = 35.0;
 const QUALITY_CRF_SPAN: f64 = 0.5;
 const QUALITY_CLOSE_ENOUGH: f64 = 0.97;
 const MIN_VIDEO_BPS: u64 = 64_000;
+/// Extra cut applied when a finished encode is still over the cap.
+const RETRY_HEADROOM: f64 = 0.95;
 const AUDIO_BITRATES_BPS: [u64; 3] = [128_000, 96_000, 64_000];
 /// Below this, the same bitrate looks better on a smaller frame.
 const MIN_BITS_PER_PIXEL: f64 = 0.07;
@@ -189,8 +194,82 @@ pub fn plan_compress_mode(
         scale_height,
         target_bytes: size.as_u64(),
         target_label: format_si(size.as_u64()),
+        source: source.clone(),
+        mode,
+        encoder,
         encode,
     })
+}
+
+/// Rebuild a bitrate plan after an encode landed over `--size`.
+///
+/// Returns `None` when the video bitrate is already at the floor and audio
+/// cannot step down any further.
+pub fn plan_retry_after_overshoot(plan: &CompressPlan, actual_bytes: u64) -> Option<CompressPlan> {
+    if plan.mode == CompressMode::Quality || actual_bytes <= plan.target_bytes {
+        return None;
+    }
+
+    let mut video_bps = lowered_video_bps(plan.video_bps, plan.target_bytes, actual_bytes);
+    let mut audio_bps = plan.audio_bps;
+    if video_bps < MIN_VIDEO_BPS {
+        video_bps = MIN_VIDEO_BPS;
+    }
+    if video_bps >= plan.video_bps {
+        audio_bps = Some(lower_audio_bitrate(plan.audio_bps)?);
+        video_bps = plan.video_bps.max(MIN_VIDEO_BPS);
+    }
+
+    let scale_height = scale_height(
+        plan.source.width,
+        plan.source.height,
+        plan.source.fps,
+        video_bps,
+    );
+    let encode = encode_args(EncodeInput {
+        input: &plan.input,
+        output: &plan.final_output,
+        video_bps,
+        audio_bps,
+        scale_height,
+        mode: plan.mode,
+        encoder: plan.encoder,
+        target_bytes: plan.target_bytes,
+    });
+
+    Some(CompressPlan {
+        input: plan.input.clone(),
+        final_output: plan.final_output.clone(),
+        overwrite: plan.overwrite,
+        video_bps,
+        audio_bps,
+        scale_height,
+        target_bytes: plan.target_bytes,
+        target_label: plan.target_label.clone(),
+        source: plan.source.clone(),
+        mode: plan.mode,
+        encoder: plan.encoder,
+        encode,
+    })
+}
+
+/// Cut the video bitrate by the observed overshoot, and always by at least 5%.
+fn lowered_video_bps(current: u64, target_bytes: u64, actual_bytes: u64) -> u64 {
+    if current == 0 || target_bytes == 0 || actual_bytes == 0 {
+        return current.saturating_mul(9) / 10;
+    }
+    let proportional =
+        (current as f64) * (target_bytes as f64 / actual_bytes as f64) * RETRY_HEADROOM;
+    let forced = (current as f64) * RETRY_HEADROOM;
+    proportional.min(forced).floor().max(1.0) as u64
+}
+
+fn lower_audio_bitrate(current: Option<u64>) -> Option<u64> {
+    let current = current?;
+    AUDIO_BITRATES_BPS
+        .iter()
+        .copied()
+        .find(|bitrate| *bitrate < current)
 }
 
 #[derive(Debug, PartialEq)]
@@ -835,6 +914,44 @@ mod tests {
             );
             assert!(!args.iter().any(|arg| arg == "-r" || arg == "cfr"));
         }
+    }
+
+    #[test]
+    fn test_retry_lowers_bitrate_after_an_overshoot() {
+        let plan = plan_compress(
+            Path::new("clip.mp4"),
+            None,
+            false,
+            ByteSize::mb(25),
+            &source(60.0, true, 320, 240, 24.0),
+        )
+        .unwrap();
+        let retry = plan_retry_after_overshoot(&plan, 30_000_000).unwrap();
+        assert!(retry.video_bps < plan.video_bps);
+        assert_eq!(retry.audio_bps, plan.audio_bps);
+        let (_, pass2) = two_pass(&retry);
+        assert!(
+            pass2
+                .windows(2)
+                .any(|pair| pair[0] == "-b:v" && pair[1] == retry.video_bps.to_string().as_str())
+        );
+        assert!(plan_retry_after_overshoot(&plan, plan.target_bytes).is_none());
+    }
+
+    #[test]
+    fn test_retry_steps_audio_down_at_the_video_floor() {
+        let mut plan = plan_compress(
+            Path::new("clip.mp4"),
+            None,
+            false,
+            ByteSize::mb(25),
+            &source(60.0, true, 320, 240, 24.0),
+        )
+        .unwrap();
+        plan.video_bps = MIN_VIDEO_BPS;
+        let retry = plan_retry_after_overshoot(&plan, plan.target_bytes + 1).unwrap();
+        assert_eq!(retry.video_bps, MIN_VIDEO_BPS);
+        assert_eq!(retry.audio_bps, Some(96_000));
     }
 
     #[test]

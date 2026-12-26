@@ -241,6 +241,18 @@ mod tests {
     }
 
     #[test]
+    fn test_output_exceeds_target_message() {
+        let err = FfezError::OutputExceedsTarget {
+            actual: 26_000_000,
+            limit: "25.0 MB".into(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "Compressed output is 26000000 bytes, over the 25.0 MB limit."
+        );
+    }
+
+    #[test]
     fn test_gpu_unavailable_includes_ffmpeg_stderr() {
         let err = FfezError::GpuUnavailable {
             stderr: "Cannot load nvcuda.dll\n".into(),

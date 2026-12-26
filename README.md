@@ -98,7 +98,7 @@ ffez compress video.mp4 --size 25M --quality
 ffez compress video.mp4 --size 25M --gpu
 ```
 
-`--size` accepts values like `25M`, `15MB`, `800KB`, and `1.5GiB`. `--fast` and `--quality` cannot be combined. Without either flag, compress runs a two-pass encode. `--gpu` keeps that choice and encodes with `h264_nvenc`.
+`--size` accepts values like `25M`, `15MB`, `800KB`, and `1.5GiB`. `--fast` and `--quality` cannot be combined. Without either flag, compress runs a two-pass encode. `--gpu` keeps that choice and encodes with `h264_nvenc`. If a bitrate encode lands over `--size`, ffez retries at a lower bitrate before giving up.
 
 ### Dry Run Preview
 

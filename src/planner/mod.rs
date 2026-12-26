@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub use audio::plan_audio;
 pub use compress::{
     CompressMode, CompressPlan, PlannedEncode, QualitySearch, VideoEncoder, VideoSource,
-    compress_output_path, plan_compress, plan_compress_mode,
+    compress_output_path, plan_compress, plan_compress_mode, plan_retry_after_overshoot,
 };
 pub use mute::plan_mute;
 

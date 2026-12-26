@@ -6,6 +6,7 @@
 - Add `ffez compress --gpu` to encode with NVIDIA NVENC when the driver is available.
 - Retry a bitrate encode at a lower rate when the first result lands over `--size`. Decode on the CPU when `--gpu` encodes with NVENC.
 - Color dry-run output on a terminal, and label each compress pass.
+- Lay out the dry-run preview with a title, a summary, and one flag per line.
 
 # v0.1.0
 

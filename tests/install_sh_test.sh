@@ -290,15 +290,16 @@ run_core_tests() {
     prepare_home 'reinstall'
     install_dir="${WORK_ROOT}/reinstall"
     if run_installer 0 --version "$PINNED_VERSION" --install-dir "$install_dir" >/dev/null; then
+        first_mentions=$(count_rc_mentions "$install_dir")
         if output=$(run_installer 0 --version "$PINNED_VERSION" --install-dir "$install_dir"); then
             if assert_contains "$output" 'already on PATH' 'reinstall'; then
                 mentions=$(count_rc_mentions "$install_dir")
-                if [ "$mentions" -eq 1 ] || [ "$mentions" -eq 2 ]; then
+                if [ "$first_mentions" -ge 1 ] && [ "$mentions" -eq "$first_mentions" ]; then
                     if assert_file_exists "${install_dir}/ffez" 'reinstall'; then
                         pass 'reinstalls into the same directory without duplicating PATH'
                     fi
                 else
-                    fail "reinstall: expected PATH to be recorded once or twice, found ${mentions} mentions"
+                    fail "reinstall: PATH mentions changed from ${first_mentions} to ${mentions}"
                 fi
             fi
         fi
@@ -430,7 +431,18 @@ run_force_tests() {
         return 0
     fi
 
-    prepare_home 'ffmpeg-force'
+    # Keep the real HOME so Homebrew and other package managers can find their
+    # caches and prefixes. A fake HOME is enough for the core PATH tests.
+    HOME=$ORIGINAL_HOME
+    SHELL=${ORIGINAL_SHELL:-/bin/bash}
+    export HOME SHELL
+
+    for rc_name in .profile .bashrc .zshrc .zprofile .bash_profile; do
+        if [ -f "${ORIGINAL_HOME}/${rc_name}" ]; then
+            cp "${ORIGINAL_HOME}/${rc_name}" "${WORK_ROOT}/rc-backup-${rc_name}"
+        fi
+    done
+
     install_dir="${WORK_ROOT}/ffmpeg-force"
     hidden_path=$(build_path_hiding "${WORK_ROOT}/bin-force")
     PATH=$hidden_path
@@ -438,20 +450,37 @@ run_force_tests() {
 
     if output=$(run_installer 0 --version "$PINNED_VERSION" --install-dir "$install_dir" --force); then
         PATH=$ORIGINAL_PATH
+        if [ -x /opt/homebrew/bin/ffmpeg ]; then
+            PATH="/opt/homebrew/bin:${PATH}"
+        fi
+        if [ -x /usr/local/bin/ffmpeg ]; then
+            PATH="/usr/local/bin:${PATH}"
+        fi
         export PATH
         if assert_contains "$output" "Installing FFmpeg with ${manager}" 'force ffmpeg'; then
             if assert_file_exists "${install_dir}/ffez" 'force ffmpeg'; then
                 if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
                     pass 'installs FFmpeg with the system package manager when --force is set and FFmpeg is missing'
                 else
-                    fail 'force ffmpeg: ffmpeg or ffprobe is still missing after --force'
+                    fail "force ffmpeg: ffmpeg or ffprobe is still missing after --force
+${output}"
                 fi
             fi
         fi
     else
         PATH=$ORIGINAL_PATH
         export PATH
+        fail "force ffmpeg: installer failed
+${output}"
     fi
+
+    for rc_name in .profile .bashrc .zshrc .zprofile .bash_profile; do
+        if [ -f "${WORK_ROOT}/rc-backup-${rc_name}" ]; then
+            cp "${WORK_ROOT}/rc-backup-${rc_name}" "${ORIGINAL_HOME}/${rc_name}"
+        elif [ -f "${ORIGINAL_HOME}/${rc_name}" ]; then
+            rm -f "${ORIGINAL_HOME}/${rc_name}"
+        fi
+    done
 }
 
 if [ ! -f "$INSTALLER" ]; then

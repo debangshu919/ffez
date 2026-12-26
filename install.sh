@@ -598,6 +598,24 @@ extracted_binary() {
     printf '%s\n' "$binary"
 }
 
+refresh_tool_path() {
+    prefix=''
+    if have_cmd brew; then
+        prefix=$(brew --prefix 2>/dev/null || true)
+        if [ -n "$prefix" ] && [ -d "${prefix}/bin" ]; then
+            PATH="${prefix}/bin:${PATH:-}"
+        fi
+    fi
+
+    for dir in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin; do
+        if [ -d "$dir" ]; then
+            PATH="${dir}:${PATH:-}"
+        fi
+    done
+
+    export PATH
+}
+
 ffmpeg_ready() {
     have_cmd ffmpeg && have_cmd ffprobe
 }
@@ -799,6 +817,7 @@ install_ffmpeg_if_needed() {
     fi
 
     hash -r 2>/dev/null || true
+    refresh_tool_path
 
     if ffmpeg_ready; then
         print_success 'FFmpeg and ffprobe are now available.'

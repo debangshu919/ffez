@@ -110,7 +110,7 @@ ffez audio video.mp4 -o track.wav --dry-run
 ffez compress video.mp4 --size 25M --dry-run
 ```
 
-`compress` probes the input during a dry run, so the file has to exist. `mute` and `audio` only print flags. The preview shows a summary and one flag per line, then a copyable FFmpeg command. On a terminal the title bar and paths are colored. Set `NO_COLOR` to turn that off.
+`compress` probes the input during a dry run, so the file has to exist. `mute` and `audio` only print flags. The preview shows a summary and one flag per line, then a copyable FFmpeg command. On a terminal the title and paths are colored. Set `NO_COLOR` to turn that off.
 
 ---
 

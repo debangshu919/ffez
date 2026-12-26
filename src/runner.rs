@@ -138,7 +138,7 @@ fn render_preview(
     let paint = Paint { color };
     let width = preview_width();
     let mut lines = vec![
-        paint.banner(&format!(" Dry run  {title} "), width),
+        paint.label(&format!("Dry run  {title}")),
         paint.muted(" Preview only. Nothing will be written."),
         String::new(),
         paint.label(" Summary"),
@@ -303,11 +303,6 @@ impl Paint {
 
     fn note(&self, text: &str) -> String {
         self.wrap("36", text)
-    }
-
-    fn banner(&self, text: &str, width: usize) -> String {
-        let pad = width.saturating_sub(visible_len(text));
-        self.wrap("1;30;46", &format!("{text}{}", " ".repeat(pad)))
     }
 
     fn rule(&self, width: usize) -> String {
@@ -978,7 +973,8 @@ mod tests {
         assert!(colored.contains("\x1b[1;32mclip_muted.mp4\x1b[0m"));
         assert!(colored.contains("copy"));
         assert!(!colored.contains("\x1b[37m"));
-        assert!(colored.contains("\x1b[1;30;46m"));
+        assert!(!colored.contains("\x1b[1;30;46m"));
+        assert!(colored.contains("\x1b[1;36mDry run  Mute\x1b[0m"));
         assert_eq!(strip_ansi(&colored), plain);
     }
 

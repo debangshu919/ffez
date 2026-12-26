@@ -28,7 +28,7 @@ fn test_cli_version_flag() {
         .assert()
         .success()
         .code(0)
-        .stdout(predicate::str::contains("ffez 0.1.0"));
+        .stdout(predicate::str::contains("ffez 0.2.0"));
 
     // Short flag -V
     let mut short_cmd = Command::cargo_bin("ffez").unwrap();
@@ -37,7 +37,7 @@ fn test_cli_version_flag() {
         .assert()
         .success()
         .code(0)
-        .stdout(predicate::str::contains("ffez 0.1.0"));
+        .stdout(predicate::str::contains("ffez 0.2.0"));
 }
 
 #[test]

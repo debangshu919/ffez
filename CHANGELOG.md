@@ -1,5 +1,7 @@
 # Unreleased
 
+# v0.2.0
+
 - Add `ffez compress`, a two-pass encode that targets a file size.
 - Keep variable frame timing while compress runs, and repair equal timestamps that the analysis pass cannot mux.
 - Add `ffez compress --fast` and `ffez compress --quality`.

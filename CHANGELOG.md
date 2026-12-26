@@ -1,3 +1,11 @@
+# Unreleased
+
+- Add `ffez compress`, a two-pass encode that targets a file size.
+- Keep variable frame timing while compress runs, and repair equal timestamps that the analysis pass cannot mux.
+- Add `ffez compress --fast` and `ffez compress --quality`.
+- Add `ffez compress --gpu` to encode with NVIDIA NVENC when the driver is available.
+- Retry a bitrate encode at a lower rate when the first result lands over `--size`. Decode on the CPU when `--gpu` encodes with NVENC.
+
 # v0.1.0
 
 Initial release with `audio` and `mute` commands.

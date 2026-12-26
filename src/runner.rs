@@ -26,59 +26,216 @@ pub fn format_compress_dry_run(plan: &CompressPlan) -> String {
 }
 
 fn format_dry_run_with(plan: &ExecutionPlan, color: bool) -> String {
-    let paint = Paint { color };
-    format!(
-        "{}\n{}",
-        paint.label("Dry run"),
-        format_ffmpeg_invocation(&plan.ffmpeg_args, Some(&plan.final_output), color)
+    let action = if plan.ffmpeg_args.iter().any(|arg| arg == "-vn") {
+        "Extract audio"
+    } else {
+        "Mute"
+    };
+    render_preview(
+        color,
+        action,
+        &[
+            ("Input", plan.input.display().to_string(), Tone::Input),
+            (
+                "Output",
+                plan.final_output.display().to_string(),
+                Tone::Output,
+            ),
+        ],
+        &[(
+            "FFmpeg",
+            plan.ffmpeg_args.as_slice(),
+            Some(plan.final_output.as_path()),
+        )],
     )
 }
 
 fn format_compress_dry_run_with(plan: &CompressPlan, color: bool) -> String {
-    let paint = Paint { color };
-    let mut lines = vec![paint.label("Dry run")];
+    let mode = match plan.mode {
+        crate::planner::CompressMode::Balanced => "Two-pass",
+        crate::planner::CompressMode::Fast => "Fast",
+        crate::planner::CompressMode::Quality => "Quality",
+    };
+    let encoder = match plan.encoder {
+        crate::planner::VideoEncoder::Software => "libx264",
+        crate::planner::VideoEncoder::Nvidia => "h264_nvenc",
+    };
+    let mut rows = vec![
+        ("Input", plan.input.display().to_string(), Tone::Input),
+        (
+            "Output",
+            plan.final_output.display().to_string(),
+            Tone::Output,
+        ),
+        ("Mode", mode.to_string(), Tone::Plain),
+        ("Encoder", encoder.to_string(), Tone::Plain),
+        ("Cap", plan.target_label.clone(), Tone::Plain),
+    ];
+    if let Some(height) = plan.scale_height {
+        rows.push(("Scale", format!("{height}p"), Tone::Plain));
+    }
+
     match &plan.encode {
         PlannedEncode::TwoPass {
             pass1_args,
             pass2_args,
-        } => {
-            lines.push(paint.label("Pass 1 of 2"));
-            lines.push(format_ffmpeg_invocation(pass1_args, None, color));
-            lines.push(paint.label("Pass 2 of 2"));
-            lines.push(format_ffmpeg_invocation(
-                pass2_args,
-                Some(&plan.final_output),
-                color,
-            ));
-        }
-        PlannedEncode::Single { args } => {
-            lines.push(format_ffmpeg_invocation(
-                args,
-                Some(&plan.final_output),
-                color,
-            ));
-        }
+        } => render_preview(
+            color,
+            "Compress",
+            &rows,
+            &[
+                ("Pass 1 of 2", pass1_args.as_slice(), None),
+                (
+                    "Pass 2 of 2",
+                    pass2_args.as_slice(),
+                    Some(plan.final_output.as_path()),
+                ),
+            ],
+        ),
+        PlannedEncode::Single { args } => render_preview(
+            color,
+            "Compress",
+            &rows,
+            &[("FFmpeg", args.as_slice(), Some(plan.final_output.as_path()))],
+        ),
         PlannedEncode::Quality(search) => {
             let label = search
                 .rate_flag
                 .trim_start_matches('-')
                 .to_ascii_uppercase();
-            let with_rate = insert_rate(&search.args, search.rate_flag, &label);
-            lines.push(paint.note(&format!(
-                "Quality search: {label} {min:.0}..{max:.0}, {summary}, cap {cap}",
-                min = search.crf_min,
-                max = search.crf_max,
-                summary = search.summary,
-                cap = search.cap_label,
-            )));
-            lines.push(format_ffmpeg_invocation(
-                &with_rate,
-                Some(&plan.final_output),
-                color,
+            rows.push((
+                "Search",
+                format!(
+                    "{label} {:.0} to {:.0}, {}",
+                    search.crf_min, search.crf_max, search.summary
+                ),
+                Tone::Plain,
             ));
+            let args = insert_rate(&search.args, search.rate_flag, &label);
+            render_preview(
+                color,
+                "Compress",
+                &rows,
+                &[("FFmpeg", args.as_slice(), Some(plan.final_output.as_path()))],
+            )
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Tone {
+    Plain,
+    Input,
+    Output,
+}
+
+fn render_preview(
+    color: bool,
+    title: &str,
+    rows: &[(&str, String, Tone)],
+    commands: &[(&str, &[OsString], Option<&Path>)],
+) -> String {
+    let paint = Paint { color };
+    let width = preview_width();
+    let mut lines = vec![
+        paint.banner(&format!(" Dry run  {title} "), width),
+        paint.muted(" Preview only. Nothing will be written."),
+        String::new(),
+        paint.label(" Summary"),
+        paint.rule(width),
+    ];
+    for (label, value, tone) in rows {
+        lines.push(format_row(&paint, label, value, *tone, width));
+    }
+    for (heading, args, output) in commands {
+        lines.push(String::new());
+        lines.push(paint.label(&format!(" {heading}")));
+        lines.push(paint.rule(width));
+        lines.extend(format_command_lines(&paint, args, *output));
+        lines.push(String::new());
+        lines.push(paint.muted(" Copy"));
+        lines.push(format!(
+            " {}",
+            format_ffmpeg_invocation(args, *output, color)
+        ));
+    }
     lines.join("\n")
+}
+
+fn format_row(paint: &Paint, label: &str, value: &str, tone: Tone, width: usize) -> String {
+    let label = format!(" {label:<8}");
+    let painted = match tone {
+        Tone::Plain => value.to_string(),
+        Tone::Input => paint.input(value),
+        Tone::Output => paint.output(value),
+    };
+    let budget = width.saturating_sub(12).max(16);
+    if visible_len(value) <= budget {
+        format!("{}  {painted}", paint.note(&label))
+    } else {
+        format!("{}\n            {painted}", paint.note(&label))
+    }
+}
+
+fn format_command_lines(paint: &Paint, args: &[OsString], output: Option<&Path>) -> Vec<String> {
+    let mut lines = vec![format!(
+        "  {} {}",
+        paint.program("ffmpeg"),
+        paint.flag("-y")
+    )];
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "-i" {
+            let input = args
+                .get(index + 1)
+                .map(|value| paint.input(&quote_arg(value)))
+                .unwrap_or_default();
+            lines.push(format!("    {}  {input}", paint.flag("-i")));
+            index += 2;
+            continue;
+        }
+        if is_flag(arg) {
+            let takes_value = args
+                .get(index + 1)
+                .is_some_and(|next| !is_flag(next) && next != "-");
+            if takes_value {
+                let value = quote_arg(&args[index + 1]);
+                lines.push(format!(
+                    "    {}  {}",
+                    paint.flag(&quote_arg(arg)),
+                    paint.value(&value)
+                ));
+                index += 2;
+                continue;
+            }
+            lines.push(format!("    {}", paint.flag(&quote_arg(arg))));
+        } else if output.is_none() && arg == "-" {
+            lines.push(format!("    {}", paint.muted("-")));
+        } else {
+            lines.push(format!("    {}", paint.value(&quote_arg(arg))));
+        }
+        index += 1;
+    }
+    if let Some(output) = output {
+        lines.push(format!(
+            "    {}",
+            paint.output(&quote_arg(output.as_os_str()))
+        ));
+    }
+    lines
+}
+
+fn preview_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(72)
+        .clamp(48, 88)
+}
+
+fn visible_len(text: &str) -> usize {
+    text.chars().count()
 }
 
 fn format_ffmpeg_invocation(args: &[OsString], output: Option<&Path>, color: bool) -> String {
@@ -146,6 +303,15 @@ impl Paint {
 
     fn note(&self, text: &str) -> String {
         self.wrap("36", text)
+    }
+
+    fn banner(&self, text: &str, width: usize) -> String {
+        let pad = width.saturating_sub(visible_len(text));
+        self.wrap("1;30;46", &format!("{text}{}", " ".repeat(pad)))
+    }
+
+    fn rule(&self, width: usize) -> String {
+        self.wrap("36", &"─".repeat(width))
     }
 
     fn muted(&self, text: &str) -> String {
@@ -527,7 +693,8 @@ mod tests {
         let plan = plan_mute(input, None, false).unwrap();
         let cmd = format_dry_run_with(&plan, false);
 
-        assert!(cmd.starts_with("Dry run\nffmpeg -y -hide_banner"));
+        assert!(cmd.contains("Dry run"));
+        assert!(cmd.contains("Mute"));
         assert!(cmd.contains(&format!("\"{}\"", input.display())));
         assert!(cmd.contains(&format!("\"{}\"", plan.final_output.display())));
     }
@@ -593,10 +760,15 @@ mod tests {
         let plan = plan_mute(input, None, false).unwrap();
         let cmd = format_dry_run_with(&plan, false);
 
-        assert_eq!(
-            cmd,
-            "Dry run\nffmpeg -y -hide_banner -loglevel error -i clip.mp4 -c:v copy -an -movflags +faststart clip_muted.mp4"
-        );
+        assert!(cmd.contains("Dry run  Mute"));
+        assert!(cmd.contains("Input"));
+        assert!(cmd.contains("clip.mp4"));
+        assert!(cmd.contains("Output"));
+        assert!(cmd.contains("clip_muted.mp4"));
+        assert!(cmd.contains("    -c:v  copy"));
+        assert!(cmd.contains(
+            "ffmpeg -y -hide_banner -loglevel error -i clip.mp4 -c:v copy -an -movflags +faststart clip_muted.mp4"
+        ));
     }
 
     #[test]
@@ -706,15 +878,17 @@ mod tests {
         .unwrap();
         let cmd = format_compress_dry_run_with(&plan, false);
 
-        assert_eq!(
-            cmd,
-            "\
-Dry run
-Pass 1 of 2
-ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 1 -an -f null -
-Pass 2 of 2
-ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 2 -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
-        );
+        assert!(cmd.contains("Dry run  Compress"));
+        assert!(cmd.contains("Pass 1 of 2"));
+        assert!(cmd.contains("Pass 2 of 2"));
+        assert!(cmd.contains("    -pass  1"));
+        assert!(cmd.contains("    -pass  2"));
+        assert!(cmd.contains(
+            "ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 1 -an -f null -"
+        ));
+        assert!(cmd.contains(
+            "ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset medium -pix_fmt yuv420p -b:v 3038666 -fps_mode vfr -pass 2 -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
+        ));
     }
 
     #[test]
@@ -761,10 +935,12 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
             crate::planner::VideoEncoder::Software,
         )
         .unwrap();
-        assert_eq!(
-            format_compress_dry_run_with(&fast, false),
-            "Dry run\nffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 2872000 -fps_mode vfr -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
-        );
+        let fast_preview = format_compress_dry_run_with(&fast, false);
+        assert!(fast_preview.contains("Mode      Fast"));
+        assert!(fast_preview.contains("    -preset  veryfast"));
+        assert!(fast_preview.contains(
+            "ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 2872000 -fps_mode vfr -map 0:a:0 -c:a aac -b:a 128k -movflags +faststart clip_compressed.mp4"
+        ));
 
         let quality = plan_compress_mode(
             Path::new("clip.mp4"),
@@ -777,9 +953,10 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         )
         .unwrap();
         let preview = format_compress_dry_run_with(&quality, false);
-        assert!(preview.starts_with(
-            "Dry run\nQuality search: CRF 18..35, libx264 preset slow, cap 25.0 MB\n"
-        ));
+        assert!(preview.contains("Dry run  Compress"));
+        assert!(preview.contains("Search"));
+        assert!(preview.contains("CRF 18 to 35, libx264 preset slow"));
+        assert!(preview.contains("25.0 MB"));
         assert!(preview.contains("-preset slow"));
         assert!(preview.contains("-crf CRF"));
         assert!(preview.ends_with("clip_compressed.mp4"));
@@ -799,8 +976,9 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         assert!(colored.contains("\x1b[33m-i\x1b[0m"));
         assert!(colored.contains("\x1b[32mclip.mp4\x1b[0m"));
         assert!(colored.contains("\x1b[1;32mclip_muted.mp4\x1b[0m"));
-        assert!(colored.contains(" copy "));
+        assert!(colored.contains("copy"));
         assert!(!colored.contains("\x1b[37m"));
+        assert!(colored.contains("\x1b[1;30;46m"));
         assert_eq!(strip_ansi(&colored), plain);
     }
 

@@ -1,5 +1,8 @@
 # Unreleased
 
+- Add a shell installer for Linux and macOS.
+- Default the FFmpeg install prompt to yes.
+
 # v0.2.0
 
 - Add `ffez compress`, a two-pass encode that targets a file size.

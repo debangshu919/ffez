@@ -493,10 +493,15 @@ function Read-YesNo {
     }
 
     if ([string]::IsNullOrWhiteSpace($answer)) {
+        return $true
+    }
+
+    $normalized = $answer.Trim()
+    if ($normalized -match '^(n|no)$') {
         return $false
     }
 
-    return $answer.Trim() -match '^(y|yes)$'
+    return $normalized -match '^(y|yes)$'
 }
 
 function Install-FfmpegWithWinget {
@@ -533,7 +538,7 @@ function Install-FfmpegIfNeeded {
 
     $shouldInstall = [bool]$SkipPrompt
     if (-not $shouldInstall) {
-        $shouldInstall = Read-YesNo -Prompt 'FFmpeg was not found. Install it with winget? [y/N]'
+        $shouldInstall = Read-YesNo -Prompt 'FFmpeg was not found. Install it with winget? [Y/n]'
     }
 
     if (-not $shouldInstall) {

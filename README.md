@@ -38,6 +38,20 @@ Install using Cargo
 ```bash
 cargo install ffez
 ```
+
+On Linux or macOS, install the latest GitHub Release with the shell installer:
+```bash
+curl -fsSL https://raw.githubusercontent.com/debangshu919/ffez/main/install.sh | sh
+```
+
+Pin a version or choose an install directory:
+```bash
+curl -fsSL https://raw.githubusercontent.com/debangshu919/ffez/main/install.sh | sh -s -- --version 0.2.0
+sh ./install.sh --install-dir "$HOME/.local/bin" --force
+```
+
+On Windows, run `install.ps1` from this repository.
+
 Make sure FFmpeg is installed and available on your system's PATH.
 
 ---

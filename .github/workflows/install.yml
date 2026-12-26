@@ -1,0 +1,140 @@
+name: Windows Installer
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint installer
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Parse install.ps1 with Windows PowerShell
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $pwd 'install.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { $_.ToString() }
+            exit 1
+          }
+
+      - name: Parse install.ps1 with PowerShell 7
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $pwd 'install.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { $_.ToString() }
+            exit 1
+          }
+
+      - name: Run PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $results = @(
+            Invoke-ScriptAnalyzer -Path .\install.ps1 -ExcludeRule PSAvoidUsingWriteHost
+            Invoke-ScriptAnalyzer -Path .\tests\install.Tests.ps1
+            Invoke-ScriptAnalyzer -Path .\tests\install.Helpers.ps1
+          )
+          if ($results) {
+            $results | Format-Table -AutoSize Severity, RuleName, Line, Message
+            exit 1
+          }
+
+  install:
+    name: Install cases (${{ matrix.shell }})
+    needs: lint
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run installer cases
+        shell: ${{ matrix.shell }}
+        env:
+          CI: true
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FFEZ_INSTALL_SHELL: ${{ matrix.shell }}
+        run: |
+          Import-Module Pester -MinimumVersion 5.0.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = '.\tests\install.Tests.ps1'
+          $config.Filter.Tag = 'core'
+          $config.Output.Verbosity = 'Detailed'
+          $config.Run.Exit = $true
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputPath = "install-tests-${{ matrix.shell }}.xml"
+          Invoke-Pester -Configuration $config
+
+  force-ffmpeg:
+    name: Force FFmpeg install
+    needs: lint
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install FFmpeg through the installer
+        shell: pwsh
+        env:
+          CI: true
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FFEZ_INSTALL_SHELL: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.0.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = '.\tests\install.Tests.ps1'
+          $config.Filter.Tag = 'force'
+          $config.Output.Verbosity = 'Detailed'
+          $config.Run.Exit = $true
+          Invoke-Pester -Configuration $config
+
+  non-windows:
+    name: Reject non-Windows hosts
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Installer fails on Linux
+        shell: pwsh
+        env:
+          CI: true
+        run: |
+          $output = & pwsh -NoProfile -File ./install.ps1 *>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) {
+            throw "Installer succeeded on Linux.`n$output"
+          }
+          if ($output -notmatch 'This installer only supports Windows') {
+            throw "Unexpected Linux failure output:`n$output"
+          }
+          exit 0

@@ -771,7 +771,7 @@ mod tests {
         use crate::planner::plan_audio;
         let input = Path::new("interview.mp4");
         let plan = plan_audio(input, None, None, false).unwrap();
-        let cmd = format_dry_run(&plan);
+        let cmd = format_dry_run_with(&plan, false);
 
         assert!(cmd.contains("-vn"));
         assert!(cmd.contains("-c:a libmp3lame"));

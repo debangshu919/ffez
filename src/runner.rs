@@ -128,7 +128,8 @@ impl Paint {
     }
 
     fn value(&self, text: &str) -> String {
-        self.wrap("37", text)
+        // Keep the terminal's own foreground so values stay readable on a light background.
+        text.to_string()
     }
 
     fn input(&self, text: &str) -> String {
@@ -798,6 +799,8 @@ ffmpeg -y -nostdin -hide_banner -loglevel error -stats -i clip.mp4 -map 0:v:0 -c
         assert!(colored.contains("\x1b[33m-i\x1b[0m"));
         assert!(colored.contains("\x1b[32mclip.mp4\x1b[0m"));
         assert!(colored.contains("\x1b[1;32mclip_muted.mp4\x1b[0m"));
+        assert!(colored.contains(" copy "));
+        assert!(!colored.contains("\x1b[37m"));
         assert_eq!(strip_ansi(&colored), plain);
     }
 

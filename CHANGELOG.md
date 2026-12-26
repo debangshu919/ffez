@@ -1,5 +1,9 @@
 # Unreleased
 
+- Add `ffez platform` for Discord and Instagram upload limits.
+- Ask for the Discord limit with an arrow-key menu, and use Free 20 MB when stdin is not a terminal.
+- Copy a platform file through when it already fits, otherwise compress it with `--fast` and the GPU when NVENC is available.
+
 # v0.2.0
 
 - Add `ffez compress`, a two-pass encode that targets a file size.

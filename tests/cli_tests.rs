@@ -14,7 +14,8 @@ fn test_cli_help_flag() {
         .stdout(predicate::str::contains("Commands:"))
         .stdout(predicate::str::contains("mute"))
         .stdout(predicate::str::contains("audio"))
-        .stdout(predicate::str::contains("compress"));
+        .stdout(predicate::str::contains("compress"))
+        .stdout(predicate::str::contains("platform"));
 
     // Short flag -h
     let mut short_cmd = Command::cargo_bin("ffez").unwrap();
@@ -334,4 +335,106 @@ fn test_cli_dry_run_quotes_paths_with_spaces() {
     .code(0)
     .stdout(predicate::str::contains("\"raw vacation video.mp4\""))
     .stdout(predicate::str::contains("\"silent vacation video.mp4\""));
+}
+
+#[test]
+fn test_cli_platform_help() {
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["platform", "--help"])
+        .assert()
+        .success()
+        .code(0)
+        .stdout(predicate::str::contains("--target"))
+        .stdout(predicate::str::contains("discord"))
+        .stdout(predicate::str::contains("instagram"))
+        .stdout(predicate::str::contains("-y, --overwrite"));
+}
+
+#[test]
+fn test_cli_platform_requires_target() {
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["platform", "video.mp4"])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("--target"));
+}
+
+#[test]
+fn test_cli_platform_rejects_unknown_target() {
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["platform", "video.mp4", "--target", "twitter"])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("invalid value 'twitter'"))
+        .stderr(predicate::str::contains("discord"))
+        .stderr(predicate::str::contains("instagram"));
+}
+
+#[test]
+fn test_cli_platform_missing_input_file_exits_with_code_1() {
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args([
+        "platform",
+        "non_existent_file_xyz_123.mp4",
+        "--target",
+        "instagram",
+    ])
+    .assert()
+    .failure()
+    .code(1)
+    .stderr(predicate::str::contains(
+        "Input file not found: 'non_existent_file_xyz_123.mp4'",
+    ));
+}
+
+#[test]
+fn test_cli_platform_copy_dry_run_for_small_file() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("clip.mp4");
+    File::create(&input).unwrap();
+    std::fs::write(&input, b"tiny").unwrap();
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args([
+        "platform",
+        input.to_str().unwrap(),
+        "--target",
+        "instagram",
+        "--dry-run",
+    ])
+    .env("NO_COLOR", "1")
+    .assert()
+    .success()
+    .code(0)
+    .stdout(predicate::str::contains("Dry run  Platform"))
+    .stdout(predicate::str::contains(
+        "Copy. The file is already under the limit.",
+    ))
+    .stdout(predicate::str::contains("clip_instagram.mp4"));
+
+    assert!(!dir.path().join("clip_instagram.mp4").exists());
+}
+
+#[test]
+fn test_cli_platform_discord_defaults_to_free_limit_without_a_terminal() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("clip.mp4");
+    std::fs::write(&input, b"tiny").unwrap();
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args([
+        "platform",
+        input.to_str().unwrap(),
+        "--target",
+        "discord",
+        "--dry-run",
+    ])
+    .env("NO_COLOR", "1")
+    .assert()
+    .success()
+    .code(0)
+    .stdout(predicate::str::contains("20.0 MB"))
+    .stdout(predicate::str::contains("clip_discord.mp4"));
 }

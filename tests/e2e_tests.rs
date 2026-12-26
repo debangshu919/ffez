@@ -501,3 +501,170 @@ fn test_e2e_compress_gpu_fast_when_nvidia_is_available() {
     assert!(fs::metadata(&output).unwrap().len() <= 500_000);
     assert_no_temp_files(dir.path());
 }
+
+#[test]
+fn test_e2e_platform_copies_when_already_under_instagram_limit() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("talk.mp4");
+    let output = dir.path().join("talk_instagram.mp4");
+
+    if !create_synthetic_video(&input) {
+        eprintln!(
+            "Skipping test_e2e_platform_copies_when_already_under_instagram_limit: FFmpeg is not available."
+        );
+        return;
+    }
+
+    let input_bytes = fs::read(&input).unwrap();
+    assert!(
+        (input_bytes.len() as u64) <= 25_000_000,
+        "synthetic fixture is larger than the Instagram cap"
+    );
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["platform", input.to_str().unwrap(), "--target", "instagram"])
+        .assert()
+        .success()
+        .code(0)
+        .stdout(predicate::str::contains("✔ Platform video saved to:"));
+
+    assert_eq!(fs::read(&output).unwrap(), input_bytes);
+    assert_no_temp_files(dir.path());
+}
+
+#[test]
+fn test_e2e_platform_discord_defaults_to_free_and_copies_small_files() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("talk.mp4");
+    let output = dir.path().join("talk_discord.mp4");
+
+    if !create_synthetic_video(&input) {
+        eprintln!(
+            "Skipping test_e2e_platform_discord_defaults_to_free_and_copies_small_files: FFmpeg is not available."
+        );
+        return;
+    }
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["platform", input.to_str().unwrap(), "--target", "discord"])
+        .assert()
+        .success()
+        .code(0)
+        .stdout(predicate::str::contains("✔ Platform video saved to:"));
+
+    assert_eq!(fs::read(&output).unwrap(), fs::read(&input).unwrap());
+    assert_no_temp_files(dir.path());
+}
+
+/// High-bitrate clip that lands over Discord Free 20 MB.
+fn create_oversize_video(output_path: &Path) -> bool {
+    if which::which("ffmpeg").is_err() {
+        return false;
+    }
+
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=3:size=1280x720:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=3:frequency=440",
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ])
+        .arg(output_path)
+        .status();
+
+    match status {
+        Ok(status) => {
+            status.success()
+                && output_path.exists()
+                && fs::metadata(output_path)
+                    .map(|meta| meta.len() > 20_000_000)
+                    .unwrap_or(false)
+        }
+        Err(_) => false,
+    }
+}
+
+#[test]
+fn test_e2e_platform_compresses_when_over_discord_free_limit() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("talk.mp4");
+    let output = dir.path().join("talk_discord.mp4");
+
+    if !create_oversize_video(&input) {
+        eprintln!(
+            "Skipping test_e2e_platform_compresses_when_over_discord_free_limit: could not create a clip over 20 MB."
+        );
+        return;
+    }
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["platform", input.to_str().unwrap(), "--target", "discord"])
+        .assert()
+        .success()
+        .code(0)
+        .stdout(predicate::str::contains("Encoding video..."))
+        .stdout(predicate::str::contains("✔ Compressed video saved to:"));
+
+    let actual = fs::metadata(&output).unwrap().len();
+    assert!(actual > 0, "platform output is empty");
+    assert!(
+        actual <= 20_000_000,
+        "platform output is {actual} bytes, above the 20 MB Discord Free cap"
+    );
+    assert_no_temp_files(dir.path());
+}
+
+#[test]
+fn test_e2e_platform_encode_dry_run_uses_fast_mode() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("talk.mp4");
+    let output = dir.path().join("preview.mp4");
+
+    if !create_oversize_video(&input) {
+        eprintln!(
+            "Skipping test_e2e_platform_encode_dry_run_uses_fast_mode: could not create a clip over 20 MB."
+        );
+        return;
+    }
+
+    let gpu = ffez::runner::ensure_nvidia_encoder().is_ok();
+    let encoder = if gpu { "h264_nvenc" } else { "libx264" };
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args([
+        "platform",
+        input.to_str().unwrap(),
+        "--target",
+        "discord",
+        "-o",
+        output.to_str().unwrap(),
+        "--dry-run",
+    ])
+    .env("NO_COLOR", "1")
+    .assert()
+    .success()
+    .code(0)
+    .stdout(predicate::str::contains("Mode      Fast"))
+    .stdout(predicate::str::contains(encoder))
+    .stdout(predicate::str::contains("20.0 MB"));
+
+    assert!(!output.exists(), "dry run wrote an output file");
+    assert_no_temp_files(dir.path());
+}

@@ -45,6 +45,12 @@ pub fn run(cli: Cli) -> Result<(), FfezError> {
                 cli.dry_run,
             )
         }
+        Commands::Platform {
+            input,
+            target,
+            output,
+            overwrite,
+        } => commands::platform::run(&input, target, output.as_deref(), overwrite, cli.dry_run),
     }
 }
 
@@ -122,6 +128,22 @@ mod tests {
                 fast: false,
                 quality: false,
                 gpu: false,
+                output: None,
+                overwrite: false,
+            },
+            dry_run: true,
+        };
+
+        let err = run(cli).unwrap_err();
+        assert!(matches!(err, FfezError::InputNotFound(_)));
+    }
+
+    #[test]
+    fn test_run_platform_missing_input() {
+        let cli = Cli {
+            command: Commands::Platform {
+                input: PathBuf::from("ghost_video.mp4"),
+                target: cli::Platform::Instagram,
                 output: None,
                 overwrite: false,
             },

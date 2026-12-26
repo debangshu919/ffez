@@ -100,6 +100,23 @@ ffez compress video.mp4 --size 25M --gpu
 
 `--size` accepts values like `25M`, `15MB`, `800KB`, and `1.5GiB`. `--fast` and `--quality` cannot be combined. Without either flag, compress runs a two-pass encode. `--gpu` keeps that choice and encodes with `h264_nvenc`. If a bitrate encode lands over `--size`, ffez retries at a lower bitrate before giving up.
 
+### Fit a Platform Limit
+
+Copies or compresses a video so it fits Discord or Instagram.
+
+```bash
+# Discord asks which limit to use: Free 20 MB, Nitro Basic 50 MB, or Nitro 1 GB
+ffez platform video.mp4 --target discord
+
+# Instagram uses 25 MB
+ffez platform video.mp4 --target instagram
+
+# Custom output path
+ffez platform video.mp4 --target instagram -o small.mp4
+```
+
+On a terminal, choose the Discord limit with the arrow keys and Enter. When stdin is not a terminal, Discord uses Free 20 MB. If the file is already under the chosen cap, ffez copies it through. Larger files are compressed with a fast encode, using the GPU when NVIDIA NVENC is available.
+
 ### Dry Run Preview
 
 Inspect the exact FFmpeg command that would be executed without running it:
@@ -108,9 +125,10 @@ Inspect the exact FFmpeg command that would be executed without running it:
 ffez mute video.mp4 --dry-run
 ffez audio video.mp4 -o track.wav --dry-run
 ffez compress video.mp4 --size 25M --dry-run
+ffez platform video.mp4 --target instagram --dry-run
 ```
 
-`compress` probes the input during a dry run, so the file has to exist. `mute` and `audio` only print flags. The preview shows a summary and one flag per line, then a copyable FFmpeg command. On a terminal the title and paths are colored. Set `NO_COLOR` to turn that off.
+`compress` and `platform` need the input file during a dry run. `mute` and `audio` only print flags. The preview shows a summary and one flag per line, then a copyable FFmpeg command. On a terminal the title and paths are colored. Set `NO_COLOR` to turn that off.
 
 ---
 
@@ -121,6 +139,7 @@ ffez compress video.mp4 --size 25M --dry-run
 | `ffez mute <INPUT>` | Strips audio from video (lossless copy) | `<input>_muted.<ext>` |
 | `ffez audio <INPUT>` | Extracts audio track (`mp3`, `wav`, `m4a`, `flac`) | `<input>.<format>` |
 | `ffez compress <INPUT> --size <SIZE>` | Re-encodes video under a target size | `<input>_compressed.mp4` |
+| `ffez platform <INPUT> --target <PLATFORM>` | Fits Discord or Instagram upload limits | `<input>_discord.<ext>` or `<input>_instagram.<ext>` when copied; `.mp4` when compressed |
 
 ### Common Flags
 

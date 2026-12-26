@@ -7,6 +7,7 @@
 - Retry a bitrate encode at a lower rate when the first result lands over `--size`. Decode on the CPU when `--gpu` encodes with NVENC.
 - Color dry-run output on a terminal, and label each compress pass.
 - Lay out the dry-run preview with a title, a summary, and one flag per line.
+- Drop the background fill from the dry-run title.
 
 # v0.1.0
 

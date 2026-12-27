@@ -1,0 +1,103 @@
+name: Unix Installer
+
+on:
+  push:
+    branches: [ "main", "dev" ]
+  pull_request:
+    branches: [ "main", "dev" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck dash
+
+      - name: Check install.sh syntax
+        run: |
+          dash -n ./install.sh
+          bash -n ./install.sh
+          sh -n ./install.sh
+          dash -n ./tests/install_sh_test.sh
+          bash -n ./tests/install_sh_test.sh
+
+      - name: Run ShellCheck
+        run: |
+          shellcheck -s sh ./install.sh
+          shellcheck -s sh ./tests/install_sh_test.sh
+
+  install:
+    name: Install cases (${{ matrix.os }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run installer cases
+        env:
+          CI: true
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FFEZ_INSTALL_TEST_TAG: core
+        run: sh ./tests/install_sh_test.sh
+
+  force-ffmpeg:
+    name: Force FFmpeg install (${{ matrix.os }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install FFmpeg through the installer
+        env:
+          CI: true
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FFEZ_INSTALL_TEST_TAG: force
+        run: sh ./tests/install_sh_test.sh
+
+  non-unix:
+    name: Reject Windows hosts
+    needs: lint
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Installer fails on Windows
+        shell: bash
+        env:
+          CI: true
+        run: |
+          set +e
+          output=$(bash ./install.sh 2>&1)
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Installer succeeded on Windows."
+            echo "$output"
+            exit 1
+          fi
+          echo "$output" | grep -F 'This installer supports Linux and macOS'

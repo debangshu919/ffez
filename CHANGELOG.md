@@ -3,6 +3,8 @@
 - Add `ffez platform` for Discord and Instagram upload limits.
 - Ask for the Discord limit with an arrow-key menu, and use Free 20 MB when stdin is not a terminal.
 - Copy a platform file through when it already fits, otherwise compress it with `--fast` and the GPU when NVENC is available.
+- Add a shell installer for Linux and macOS.
+- Default the FFmpeg install prompt to yes.
 
 # v0.2.0
 

@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod compress;
 pub mod mute;
+pub mod platform;
 pub mod utils;
 
 use std::ffi::OsString;
@@ -12,6 +13,10 @@ pub use compress::{
     compress_output_path, plan_compress, plan_compress_mode, plan_retry_after_overshoot,
 };
 pub use mute::plan_mute;
+pub use platform::{
+    choose_discord_limit, copy_output_path, discord_free_limit, encode_output_path,
+    instagram_limit, resolve_limit,
+};
 
 #[derive(Debug, PartialEq)]
 pub struct ExecutionPlan {

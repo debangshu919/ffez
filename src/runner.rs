@@ -25,6 +25,71 @@ pub fn format_compress_dry_run(plan: &CompressPlan) -> String {
     format_compress_dry_run_with(plan, stdout_color())
 }
 
+pub fn format_platform_copy_dry_run(
+    input: &Path,
+    output: &Path,
+    cap: bytesize::ByteSize,
+    input_bytes: u64,
+) -> String {
+    format_platform_copy_dry_run_with(input, output, cap, input_bytes, stdout_color())
+}
+
+fn format_platform_copy_dry_run_with(
+    input: &Path,
+    output: &Path,
+    cap: bytesize::ByteSize,
+    input_bytes: u64,
+    color: bool,
+) -> String {
+    let paint = Paint { color };
+    let width = preview_width();
+    let input_label = input.display().to_string();
+    let output_label = output.display().to_string();
+    let cap_label = cap.display().si().to_string();
+    let size_label = bytesize::ByteSize(input_bytes).display().si().to_string();
+    [
+        paint.label("Dry run  Platform"),
+        paint.muted(" Preview only. Nothing will be written."),
+        String::new(),
+        paint.label(" Summary"),
+        paint.rule(width),
+        format_row(&paint, "Input", &input_label, Tone::Input, width),
+        format_row(&paint, "Output", &output_label, Tone::Output, width),
+        format_row(&paint, "Cap", &cap_label, Tone::Plain, width),
+        format_row(&paint, "Size", &size_label, Tone::Plain, width),
+        format_row(
+            &paint,
+            "Action",
+            "Copy. The file is already under the limit.",
+            Tone::Plain,
+            width,
+        ),
+    ]
+    .join("\n")
+}
+
+/// Copy `input` to `output` through a temp file in the destination directory.
+pub fn copy_atomic(input: &Path, output: &Path, overwrite: bool) -> Result<(), FfezError> {
+    if output.exists() && !overwrite {
+        return Err(FfezError::OutputExists(output.to_path_buf()));
+    }
+
+    let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+    let output_dir = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let temp_file = Builder::new()
+        .prefix(".ffez_tmp_")
+        .suffix(&format!(".{ext}"))
+        .tempfile_in(output_dir)?;
+
+    fs::copy(input, temp_file.path())?;
+    temp_file.persist(output).map_err(|e| e.error)?;
+    Ok(())
+}
+
 fn format_dry_run_with(plan: &ExecutionPlan, color: bool) -> String {
     let action = if plan.ffmpeg_args.iter().any(|arg| arg == "-vn") {
         "Extract audio"
@@ -993,6 +1058,34 @@ mod tests {
             }
         }
         plain
+    }
+
+    #[test]
+    fn test_platform_copy_dry_run_describes_the_copy() {
+        let preview = format_platform_copy_dry_run_with(
+            Path::new("clip.mp4"),
+            Path::new("clip_discord.mp4"),
+            bytesize::ByteSize::mb(20),
+            12,
+            false,
+        );
+        assert!(preview.contains("Dry run  Platform"));
+        assert!(preview.contains("clip.mp4"));
+        assert!(preview.contains("clip_discord.mp4"));
+        assert!(preview.contains("Copy. The file is already under the limit."));
+        assert!(preview.contains("20.0 MB"));
+        assert!(!preview.contains("ffmpeg"));
+    }
+
+    #[test]
+    fn test_copy_atomic_writes_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("clip.mp4");
+        let output = dir.path().join("clip_discord.mp4");
+        fs::write(&input, b"tiny").unwrap();
+
+        copy_atomic(&input, &output, false).unwrap();
+        assert_eq!(fs::read(&output).unwrap(), b"tiny");
     }
 
     #[test]

@@ -25,6 +25,7 @@ bytesize = "2.7.0"
 thiserror = "2.0.21"
 tempfile = "3.27.0"
 which = "8.0.6"
+dialoguer = { version = "0.12.1", default-features = false }
 
 [dev-dependencies]
 assert_cmd = "2"

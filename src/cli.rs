@@ -111,6 +111,35 @@ pub enum Commands {
         #[arg(short = 'y', long)]
         overwrite: bool,
     },
+
+    /// Fit a video to a platform upload limit
+    #[command(
+        about = "Fit a video to a platform upload limit",
+        long_about = "Copies or re-encodes a video so it fits Discord or Instagram.\n\n\
+                      Discord asks which upload limit to use: Free 20 MB, Nitro Basic 50 MB,\n\
+                      or Nitro 1 GB. On a terminal, move with the arrow keys and press Enter.\n\
+                      When stdin is not a terminal, Discord uses the Free 20 MB limit.\n\
+                      Instagram uses 25 MB. If the file is already under the chosen cap, ffez\n\
+                      copies it through. Larger files are compressed with a fast encode, using\n\
+                      the GPU when NVIDIA NVENC is available. --dry-run needs the input file,\n\
+                      because the copy-or-compress choice depends on its size."
+    )]
+    Platform {
+        /// Input video file
+        input: PathBuf,
+
+        /// Platform whose upload limit should be applied
+        #[arg(long, value_enum)]
+        target: Platform,
+
+        /// Optional output file path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Overwrite output file if it already exists
+        #[arg(short = 'y', long)]
+        overwrite: bool,
+    },
 }
 
 fn parse_target_size(raw: &str) -> Result<ByteSize, String> {
@@ -152,10 +181,19 @@ impl AudioFormat {
     }
 }
 
-#[derive(ValueEnum, Clone, Copy, Debug)]
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     Discord,
-    Whatsapp,
+    Instagram,
+}
+
+impl Platform {
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Platform::Discord => "discord",
+            Platform::Instagram => "instagram",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -453,5 +491,58 @@ mod tests {
             }
             _ => panic!("Expected Commands::Compress"),
         }
+    }
+
+    #[test]
+    fn test_parse_platform_discord_and_instagram() {
+        let discord =
+            Cli::try_parse_from(["ffez", "platform", "clip.mp4", "--target", "discord"]).unwrap();
+        match discord.command {
+            Commands::Platform {
+                input,
+                target,
+                output,
+                overwrite,
+            } => {
+                assert_eq!(input, PathBuf::from("clip.mp4"));
+                assert_eq!(target, Platform::Discord);
+                assert_eq!(output, None);
+                assert!(!overwrite);
+            }
+            _ => panic!("Expected Commands::Platform"),
+        }
+
+        let instagram = Cli::try_parse_from([
+            "ffez",
+            "platform",
+            "clip.mp4",
+            "--target",
+            "instagram",
+            "-o",
+            "small.mp4",
+            "-y",
+        ])
+        .unwrap();
+        match instagram.command {
+            Commands::Platform {
+                target,
+                output,
+                overwrite,
+                ..
+            } => {
+                assert_eq!(target, Platform::Instagram);
+                assert_eq!(output, Some(PathBuf::from("small.mp4")));
+                assert!(overwrite);
+            }
+            _ => panic!("Expected Commands::Platform"),
+        }
+    }
+
+    #[test]
+    fn test_parse_platform_requires_target() {
+        assert!(Cli::try_parse_from(["ffez", "platform", "clip.mp4"]).is_err());
+        assert!(
+            Cli::try_parse_from(["ffez", "platform", "clip.mp4", "--target", "twitter"]).is_err()
+        );
     }
 }

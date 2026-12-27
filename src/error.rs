@@ -68,6 +68,12 @@ pub enum FfezError {
         "NVIDIA GPU encoding is not available. FFmpeg needs h264_nvenc and a working NVIDIA driver."
     )]
     GpuUnavailable { stderr: String },
+
+    #[error("Discord upload limit selection was cancelled.")]
+    DiscordLimitCancelled,
+
+    #[error("Could not read the Discord upload limit: {0}")]
+    DiscordLimitPrompt(String),
 }
 
 impl FfezError {
@@ -262,5 +268,17 @@ mod tests {
                 .contains("NVIDIA GPU encoding is not available")
         );
         assert_eq!(err.ffmpeg_stderr(), Some("Cannot load nvcuda.dll\n"));
+    }
+
+    #[test]
+    fn test_discord_limit_errors() {
+        assert_eq!(
+            FfezError::DiscordLimitCancelled.to_string(),
+            "Discord upload limit selection was cancelled."
+        );
+        assert_eq!(
+            FfezError::DiscordLimitPrompt("not a terminal".into()).to_string(),
+            "Could not read the Discord upload limit: not a terminal"
+        );
     }
 }

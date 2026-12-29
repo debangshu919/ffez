@@ -668,3 +668,32 @@ fn test_e2e_platform_encode_dry_run_uses_fast_mode() {
     assert!(!output.exists(), "dry run wrote an output file");
     assert_no_temp_files(dir.path());
 }
+
+#[test]
+fn test_e2e_compress_for_discord_lands_under_free_limit() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("talk.mp4");
+    let output = dir.path().join("talk_compressed.mp4");
+
+    if !create_oversize_video(&input) {
+        eprintln!(
+            "Skipping test_e2e_compress_for_discord_lands_under_free_limit: could not create a clip over 20 MB."
+        );
+        return;
+    }
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["compress", input.to_str().unwrap(), "--for", "discord"])
+        .assert()
+        .success()
+        .code(0)
+        .stdout(predicate::str::contains("✔ Compressed video saved to:"));
+
+    let actual = fs::metadata(&output).unwrap().len();
+    assert!(actual > 0, "compressed file is empty");
+    assert!(
+        actual <= 20_000_000,
+        "compressed file is {actual} bytes, above the 20 MB Discord Free cap"
+    );
+    assert_no_temp_files(dir.path());
+}

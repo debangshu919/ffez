@@ -110,9 +110,13 @@ ffez compress video.mp4 --size 25M --quality
 
 # NVIDIA NVENC, when the driver is available. Combines with --fast or --quality
 ffez compress video.mp4 --size 25M --gpu
+
+# Use a platform upload limit instead of --size
+ffez compress video.mp4 --for discord
+ffez compress video.mp4 --for instagram --fast
 ```
 
-`--size` accepts values like `25M`, `15MB`, `800KB`, and `1.5GiB`. `--fast` and `--quality` cannot be combined. Without either flag, compress runs a two-pass encode. `--gpu` keeps that choice and encodes with `h264_nvenc`. If a bitrate encode lands over `--size`, ffez retries at a lower bitrate before giving up.
+`--size` accepts values like `25M`, `15MB`, `800KB`, and `1.5GiB`. `--for` accepts `discord` or `instagram` and cannot be combined with `--size`. Discord asks which limit to use: Free 20 MB, Nitro Basic 50 MB, or Nitro 1 GB. Instagram uses 25 MB. `--fast` and `--quality` cannot be combined. Without either flag, compress runs a two-pass encode. `--gpu` keeps that choice and encodes with `h264_nvenc`. If a bitrate encode lands over the cap, ffez retries at a lower bitrate before giving up.
 
 ### Fit a Platform Limit
 
@@ -139,6 +143,7 @@ Inspect the exact FFmpeg command that would be executed without running it:
 ffez mute video.mp4 --dry-run
 ffez audio video.mp4 -o track.wav --dry-run
 ffez compress video.mp4 --size 25M --dry-run
+ffez compress video.mp4 --for discord --dry-run
 ffez platform video.mp4 --target instagram --dry-run
 ```
 
@@ -153,6 +158,7 @@ ffez platform video.mp4 --target instagram --dry-run
 | `ffez mute <INPUT>` | Strips audio from video (lossless copy) | `<input>_muted.<ext>` |
 | `ffez audio <INPUT>` | Extracts audio track (`mp3`, `wav`, `m4a`, `flac`) | `<input>.<format>` |
 | `ffez compress <INPUT> --size <SIZE>` | Re-encodes video under a target size | `<input>_compressed.mp4` |
+| `ffez compress <INPUT> --for <PLATFORM>` | Re-encodes video under a Discord or Instagram upload limit | `<input>_compressed.mp4` |
 | `ffez platform <INPUT> --target <PLATFORM>` | Fits Discord or Instagram upload limits | `<input>_discord.<ext>` or `<input>_instagram.<ext>` when copied; `.mp4` when compressed |
 
 ### Common Flags

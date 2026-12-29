@@ -118,6 +118,7 @@ fn test_cli_compress_help() {
         .code(0)
         .stdout(predicate::str::contains("ffprobe"))
         .stdout(predicate::str::contains("--size"))
+        .stdout(predicate::str::contains("--for"))
         .stdout(predicate::str::contains("--fast"))
         .stdout(predicate::str::contains("--quality"))
         .stdout(predicate::str::contains("--gpu"))
@@ -151,7 +152,70 @@ fn test_cli_compress_missing_size_fails_with_code_2() {
         .assert()
         .failure()
         .code(2)
-        .stderr(predicate::str::contains("--size"));
+        .stderr(predicate::str::contains("--size").or(predicate::str::contains("--for")));
+}
+
+#[test]
+fn test_cli_compress_size_and_for_conflict() {
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args(["compress", "video.mp4", "--size", "25M", "--for", "discord"])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+}
+
+#[test]
+fn test_cli_compress_for_discord_dry_run_uses_free_limit_without_a_terminal() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("clip.mp4");
+
+    if which::which("ffmpeg").is_err() {
+        eprintln!(
+            "Skipping test_cli_compress_for_discord_dry_run_uses_free_limit_without_a_terminal: FFmpeg is not available."
+        );
+        return;
+    }
+
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x240:rate=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&input)
+        .status();
+    if !matches!(status, Ok(s) if s.success()) {
+        eprintln!(
+            "Skipping test_cli_compress_for_discord_dry_run_uses_free_limit_without_a_terminal: could not create a fixture."
+        );
+        return;
+    }
+
+    let mut cmd = Command::cargo_bin("ffez").unwrap();
+    cmd.args([
+        "compress",
+        input.to_str().unwrap(),
+        "--for",
+        "discord",
+        "--dry-run",
+    ])
+    .env("NO_COLOR", "1")
+    .assert()
+    .success()
+    .code(0)
+    .stdout(predicate::str::contains("20.0 MB"))
+    .stdout(predicate::str::contains("clip_compressed.mp4"));
 }
 
 #[test]

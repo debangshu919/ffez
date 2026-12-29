@@ -24,6 +24,7 @@ pub fn run(cli: Cli) -> Result<(), FfezError> {
         Commands::Compress {
             input,
             size,
+            for_platform,
             fast,
             quality,
             gpu,
@@ -34,6 +35,16 @@ pub fn run(cli: Cli) -> Result<(), FfezError> {
                 (true, false) => planner::CompressMode::Fast,
                 (false, true) => planner::CompressMode::Quality,
                 _ => planner::CompressMode::Balanced,
+            };
+            if for_platform.is_some() && !input.exists() {
+                return Err(FfezError::InputNotFound(input.clone()));
+            }
+            let size = match (size, for_platform) {
+                (Some(size), None) => size,
+                (None, Some(platform)) => planner::resolve_limit(platform)?,
+                _ => {
+                    return Err(FfezError::CompressTargetRequired);
+                }
             };
             commands::compress::run(
                 &input,
@@ -124,7 +135,8 @@ mod tests {
         let cli = Cli {
             command: Commands::Compress {
                 input: PathBuf::from("ghost_video.mp4"),
-                size: bytesize::ByteSize::mb(25),
+                size: Some(bytesize::ByteSize::mb(25)),
+                for_platform: None,
                 fast: false,
                 quality: false,
                 gpu: false,

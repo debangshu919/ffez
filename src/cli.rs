@@ -81,21 +81,34 @@ pub enum Commands {
                       bitrate would be too low for the current resolution, the picture is\n\
                       scaled down. --fast uses one quick pass. --quality searches for the\n\
                       best picture that still fits. --gpu encodes with NVIDIA NVENC when the\n\
-                      driver is available. --dry-run probes the input, so the file has to exist."
+                      driver is available. --for discord or --for instagram uses that platform's\n\
+                      upload limit instead of --size. Discord asks which limit to use: Free 20 MB,\n\
+                      Nitro Basic 50 MB, or Nitro 1 GB. --dry-run probes the input, so the file\n\
+                      has to exist."
     )]
     Compress {
         /// Input video file
         input: PathBuf,
 
         /// Target file size (for example 25M, 15MB, 800KB)
-        #[arg(short, long, value_parser = parse_target_size)]
-        size: ByteSize,
+        #[arg(
+            short,
+            long,
+            value_parser = parse_target_size,
+            required_unless_present = "for_platform",
+            conflicts_with = "for_platform"
+        )]
+        size: Option<ByteSize>,
+
+        /// Platform upload limit to compress for
+        #[arg(long = "for", value_enum, required_unless_present = "size")]
+        for_platform: Option<Platform>,
 
         /// One fast pass. Quicker, with a softer picture and a less exact size
         #[arg(long, conflicts_with = "quality")]
         fast: bool,
 
-        /// Search for the best quality that still fits under --size
+        /// Search for the best quality that still fits under the size cap
         #[arg(long, conflicts_with = "fast")]
         quality: bool,
 
@@ -398,6 +411,7 @@ mod tests {
                 Commands::Compress {
                     input,
                     size,
+                    for_platform,
                     fast,
                     quality,
                     gpu,
@@ -405,7 +419,8 @@ mod tests {
                     overwrite,
                 } => {
                     assert_eq!(input, PathBuf::from("clip.mp4"));
-                    assert_eq!(size.as_u64(), bytes);
+                    assert_eq!(size.unwrap().as_u64(), bytes);
+                    assert_eq!(for_platform, None);
                     assert!(!fast);
                     assert!(!quality);
                     assert!(!gpu);
@@ -422,7 +437,7 @@ mod tests {
         let cli = Cli::try_parse_from(["ffez", "compress", "clip.mp4", "-s", "25M"]).unwrap();
         match cli.command {
             Commands::Compress { size, output, .. } => {
-                assert_eq!(size.as_u64(), 25_000_000);
+                assert_eq!(size.unwrap().as_u64(), 25_000_000);
                 assert_eq!(output, None);
             }
             _ => panic!("Expected Commands::Compress"),
@@ -436,6 +451,59 @@ mod tests {
         assert!(Cli::try_parse_from(["ffez", "compress", "clip.mp4", "--size", "nope"]).is_err());
         assert!(Cli::try_parse_from(["ffez", "compress", "clip.mp4", "--size", "0"]).is_err());
         assert!(Cli::try_parse_from(["ffez", "compress", "clip.mp4", "--size", "0B"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "ffez", "compress", "clip.mp4", "--size", "25M", "--for", "discord"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn test_parse_compress_for_discord_and_instagram() {
+        let discord =
+            Cli::try_parse_from(["ffez", "compress", "clip.mp4", "--for", "discord"]).unwrap();
+        match discord.command {
+            Commands::Compress {
+                input,
+                size,
+                for_platform,
+                ..
+            } => {
+                assert_eq!(input, PathBuf::from("clip.mp4"));
+                assert_eq!(size, None);
+                assert_eq!(for_platform, Some(Platform::Discord));
+            }
+            _ => panic!("Expected Commands::Compress"),
+        }
+
+        let instagram = Cli::try_parse_from([
+            "ffez",
+            "compress",
+            "clip.mp4",
+            "--for",
+            "instagram",
+            "--fast",
+            "--gpu",
+        ])
+        .unwrap();
+        match instagram.command {
+            Commands::Compress {
+                size,
+                for_platform,
+                fast,
+                gpu,
+                ..
+            } => {
+                assert_eq!(size, None);
+                assert_eq!(for_platform, Some(Platform::Instagram));
+                assert!(fast);
+                assert!(gpu);
+            }
+            _ => panic!("Expected Commands::Compress"),
+        }
+
+        assert!(Cli::try_parse_from(["ffez", "compress", "clip.mp4", "--for", "twitter"]).is_err());
     }
 
     #[test]

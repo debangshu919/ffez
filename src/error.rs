@@ -74,6 +74,9 @@ pub enum FfezError {
 
     #[error("Could not read the Discord upload limit: {0}")]
     DiscordLimitPrompt(String),
+
+    #[error("compress needs --size or --for.")]
+    CompressTargetRequired,
 }
 
 impl FfezError {
@@ -279,6 +282,14 @@ mod tests {
         assert_eq!(
             FfezError::DiscordLimitPrompt("not a terminal".into()).to_string(),
             "Could not read the Discord upload limit: not a terminal"
+        );
+    }
+
+    #[test]
+    fn test_compress_target_required_message() {
+        assert_eq!(
+            FfezError::CompressTargetRequired.to_string(),
+            "compress needs --size or --for."
         );
     }
 }
